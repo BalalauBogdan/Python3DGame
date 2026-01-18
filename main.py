@@ -72,6 +72,13 @@ class Game:
         self.doorOpen = False
         self.doorCooldown = 0
 
+        # Health button
+        self.healthButtonCooldown = 0
+        self.healthButtonUsed = False
+        self.healthButtonResetTime = 30  # Seconds until button can be used again
+        self.healthButtonMessageTime = 0
+        self.healthButtonMessageDuration = 3  # Show message for 3 seconds
+
         self.initOpenGLProjection()
 
     def generateWorld(self):
@@ -738,6 +745,214 @@ class Game:
         glPopMatrix()
         glMatrixMode(GL_MODELVIEW)
 
+    def drawHealthButtonPrompt(self):
+        """Show 'Press F to regenerate health' when near the health button"""
+        if not self.isPlayerNearHealthButton():
+            return
+
+        glMatrixMode(GL_PROJECTION)
+        glPushMatrix()
+        glLoadIdentity()
+        glOrtho(0, self.width, 0, self.height, -1, 1)
+        glMatrixMode(GL_MODELVIEW)
+        glPushMatrix()
+        glLoadIdentity()
+
+        glDisable(GL_DEPTH_TEST)
+        glDisable(GL_LIGHTING)
+
+        # Draw text background
+        textX = self.width // 2 - 150
+        textY = self.height // 2 + 100
+        textWidth = 300
+        textHeight = 60
+
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glColor4f(0, 0, 0, 0.7)
+        glBegin(GL_QUADS)
+        glVertex2f(textX, textY)
+        glVertex2f(textX + textWidth, textY)
+        glVertex2f(textX + textWidth, textY + textHeight)
+        glVertex2f(textX, textY + textHeight)
+        glEnd()
+
+        # Draw text outline
+        if self.healthButtonCooldown <= 0:
+            glColor3f(0, 1, 0)  # Green when ready
+        else:
+            glColor3f(1, 0, 0)  # Red when on cooldown
+        glLineWidth(2)
+        glBegin(GL_LINE_LOOP)
+        glVertex2f(textX, textY)
+        glVertex2f(textX + textWidth, textY)
+        glVertex2f(textX + textWidth, textY + textHeight)
+        glVertex2f(textX, textY + textHeight)
+        glEnd()
+
+        glDisable(GL_BLEND)
+
+        # Render text using pygame
+        font = pygame.font.Font(None, 24)
+        if self.healthButtonCooldown <= 0:
+            text1 = font.render("Press F to Regenerate Health", True, (0, 255, 0))
+            text2 = font.render("Medical Station Ready", True, (255, 255, 255))
+        else:
+            cooldownLeft = int(self.healthButtonCooldown)
+            text1 = font.render("Medical Station on Cooldown", True, (255, 100, 100))
+            text2 = font.render(f"Ready in {cooldownLeft} seconds", True, (255, 255, 255))
+
+        # Draw first line
+        textData1 = pygame.image.tostring(text1, "RGBA", True)
+        glEnable(GL_TEXTURE_2D)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+
+        texture1 = glGenTextures(1)
+        glBindTexture(GL_TEXTURE_2D, texture1)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, text1.get_width(), text1.get_height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, textData1)
+
+        glColor3f(1, 1, 1)
+        tw1, th1 = text1.get_width(), text1.get_height()
+        tx1 = self.width // 2 - tw1 // 2
+        ty1 = self.height // 2 + 105
+
+        glBegin(GL_QUADS)
+        glTexCoord2f(0, 0)
+        glVertex2f(tx1, ty1)
+        glTexCoord2f(1, 0)
+        glVertex2f(tx1 + tw1, ty1)
+        glTexCoord2f(1, 1)
+        glVertex2f(tx1 + tw1, ty1 + th1)
+        glTexCoord2f(0, 1)
+        glVertex2f(tx1, ty1 + th1)
+        glEnd()
+
+        glDeleteTextures([texture1])
+
+        # Draw second line
+        textData2 = pygame.image.tostring(text2, "RGBA", True)
+        texture2 = glGenTextures(1)
+        glBindTexture(GL_TEXTURE_2D, texture2)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, text2.get_width(), text2.get_height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, textData2)
+
+        tw2, th2 = text2.get_width(), text2.get_height()
+        tx2 = self.width // 2 - tw2 // 2
+        ty2 = self.height // 2 + 130
+
+        glBegin(GL_QUADS)
+        glTexCoord2f(0, 0)
+        glVertex2f(tx2, ty2)
+        glTexCoord2f(1, 0)
+        glVertex2f(tx2 + tw2, ty2)
+        glTexCoord2f(1, 1)
+        glVertex2f(tx2 + tw2, ty2 + th2)
+        glTexCoord2f(0, 1)
+        glVertex2f(tx2, ty2 + th2)
+        glEnd()
+
+        glDeleteTextures([texture2])
+        glDisable(GL_TEXTURE_2D)
+        glDisable(GL_BLEND)
+
+        glEnable(GL_DEPTH_TEST)
+        glEnable(GL_LIGHTING)
+
+        glPopMatrix()
+        glMatrixMode(GL_PROJECTION)
+        glPopMatrix()
+        glMatrixMode(GL_MODELVIEW)
+
+    def drawHealthButtonActivationMessage(self):
+        """Show 'Health Restored to 100%' message after activating button"""
+        if self.healthButtonMessageTime <= 0:
+            return
+
+        glMatrixMode(GL_PROJECTION)
+        glPushMatrix()
+        glLoadIdentity()
+        glOrtho(0, self.width, 0, self.height, -1, 1)
+        glMatrixMode(GL_MODELVIEW)
+        glPushMatrix()
+        glLoadIdentity()
+
+        glDisable(GL_DEPTH_TEST)
+        glDisable(GL_LIGHTING)
+
+        # Calculate alpha for fade effect
+        alpha = min(1.0, self.healthButtonMessageTime / self.healthButtonMessageDuration)
+
+        # Draw background
+        textX = self.width // 2 - 150
+        textY = self.height // 2 - 50
+        textWidth = 300
+        textHeight = 50
+
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glColor4f(0, 0.3, 0, alpha * 0.8)
+        glBegin(GL_QUADS)
+        glVertex2f(textX, textY)
+        glVertex2f(textX + textWidth, textY)
+        glVertex2f(textX + textWidth, textY + textHeight)
+        glVertex2f(textX, textY + textHeight)
+        glEnd()
+
+        # Draw outline
+        glColor4f(0, 1, 0, alpha)
+        glLineWidth(3)
+        glBegin(GL_LINE_LOOP)
+        glVertex2f(textX, textY)
+        glVertex2f(textX + textWidth, textY)
+        glVertex2f(textX + textWidth, textY + textHeight)
+        glVertex2f(textX, textY + textHeight)
+        glEnd()
+
+        # Render text
+        font = pygame.font.Font(None, 36)
+        text = font.render("Health Restored to 100%!", True, (0, 255, 0))
+
+        textData = pygame.image.tostring(text, "RGBA", True)
+        glEnable(GL_TEXTURE_2D)
+
+        texture = glGenTextures(1)
+        glBindTexture(GL_TEXTURE_2D, texture)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, text.get_width(), text.get_height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, textData)
+
+        glColor4f(1, 1, 1, alpha)
+        tw, th = text.get_width(), text.get_height()
+        tx = self.width // 2 - tw // 2
+        ty = self.height // 2 - 35
+
+        glBegin(GL_QUADS)
+        glTexCoord2f(0, 0)
+        glVertex2f(tx, ty)
+        glTexCoord2f(1, 0)
+        glVertex2f(tx + tw, ty)
+        glTexCoord2f(1, 1)
+        glVertex2f(tx + tw, ty + th)
+        glTexCoord2f(0, 1)
+        glVertex2f(tx, ty + th)
+        glEnd()
+
+        glDeleteTextures([texture])
+        glDisable(GL_TEXTURE_2D)
+        glDisable(GL_BLEND)
+
+        glEnable(GL_DEPTH_TEST)
+        glEnable(GL_LIGHTING)
+
+        glPopMatrix()
+        glMatrixMode(GL_PROJECTION)
+        glPopMatrix()
+        glMatrixMode(GL_MODELVIEW)
+
     def drawWeapon(self):
         glMatrixMode(GL_PROJECTION)
         glPushMatrix()
@@ -929,6 +1144,55 @@ class Game:
             self.drawSimpleCube()
             glPopMatrix()
 
+        # Health regeneration button on back wall (interior side)
+        buttonSize = 0.6
+        buttonDepth = 0.15
+        buttonX = x
+        buttonY = y + 2.5
+        buttonZ = z - d/2
+
+        # Button base (panel on wall)
+        glColor3f(0.2, 0.2, 0.2)
+        glBegin(GL_QUADS)
+        glVertex3f(buttonX - buttonSize/2, buttonY - buttonSize/2, buttonZ + 0.01)
+        glVertex3f(buttonX + buttonSize/2, buttonY - buttonSize/2, buttonZ + 0.01)
+        glVertex3f(buttonX + buttonSize/2, buttonY + buttonSize/2, buttonZ + 0.01)
+        glVertex3f(buttonX - buttonSize/2, buttonY + buttonSize/2, buttonZ + 0.01)
+        glEnd()
+
+        # Button (changes color based on state)
+        if self.healthButtonCooldown > 0:
+            # Red when on cooldown
+            glColor3f(0.5, 0.1, 0.1)
+        else:
+            # Green when ready
+            glColor3f(0.1, 0.8, 0.1)
+
+        # Draw button slightly protruding into the room
+        glPushMatrix()
+        glTranslatef(buttonX, buttonY, buttonZ + 0.05)
+        glScalef(buttonSize * 0.6, buttonSize * 0.6, buttonDepth)
+        self.drawSimpleCube()
+        glPopMatrix()
+
+        # Add a cross symbol on the button (medical symbol)
+        glColor3f(1, 1, 1)
+        glLineWidth(3)
+
+        # Horizontal line of cross
+        glBegin(GL_LINES)
+        glVertex3f(buttonX - 0.15, buttonY, buttonZ + 0.08)
+        glVertex3f(buttonX + 0.15, buttonY, buttonZ + 0.08)
+        glEnd()
+
+        # Vertical line of cross
+        glBegin(GL_LINES)
+        glVertex3f(buttonX, buttonY - 0.15, buttonZ + 0.08)
+        glVertex3f(buttonX, buttonY + 0.15, buttonZ + 0.08)
+        glEnd()
+
+        glLineWidth(1)
+
     def render3D(self):
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         glClearColor(0.53, 0.8, 0.98, 1)
@@ -955,6 +1219,8 @@ class Game:
         self.drawHealthBar()
         self.drawDamageFlash()
         self.drawDoorPrompt()
+        self.drawHealthButtonPrompt()
+        self.drawHealthButtonActivationMessage()
 
         pygame.display.flip()
 
@@ -981,6 +1247,12 @@ class Game:
 
         if self.doorCooldown > 0:
             self.doorCooldown -= dt
+
+        if self.healthButtonCooldown > 0:
+            self.healthButtonCooldown -= dt
+
+        if self.healthButtonMessageTime > 0:
+            self.healthButtonMessageTime -= dt
 
         moveX = 0
         moveZ = 0
@@ -1287,6 +1559,30 @@ class Game:
                 abs(self.playerPos[2] - z) < d/2 - 0.5 and
                 self.playerPos[1] < y + h)
 
+    def isPlayerNearHealthButton(self):
+        """Check if player is near the health button in the safehouse"""
+        x, y, z = self.safeHousePos
+        w, h, d = self.safeHouseSize
+
+        # Button is on back wall (z - d/2)
+        buttonX = x
+        buttonY = y + 2.5
+        buttonZ = z - d/2
+
+        distX = abs(self.playerPos[0] - buttonX)
+        distY = abs(self.playerPos[1] - buttonY)
+        distZ = abs(self.playerPos[2] - buttonZ)
+
+        # Player is near button if within 2.5 units
+        return distX < 1.5 and distY < 2 and distZ < 2.5
+
+    def activateHealthButton(self):
+        """Activate the health button to regenerate health"""
+        if self.isPlayerNearHealthButton() and self.healthButtonCooldown <= 0:
+            self.health = self.maxHealth
+            self.healthButtonCooldown = self.healthButtonResetTime
+            self.healthButtonMessageTime = self.healthButtonMessageDuration
+
     def canEnemyEnterSafeHouse(self, oldPos, enemyPos):
         """Check if enemy can move to a position (checks safe house wall collisions)"""
         x, y, z = self.safeHousePos
@@ -1417,6 +1713,8 @@ class Game:
                         self.isJumping = True
                     if event.key == K_e and self.doorCooldown <= 0:
                         self.toggleDoor()
+                    if event.key == K_f:
+                        self.activateHealthButton()
                     if event.key == K_ESCAPE:
                         self.inGame = False
                         pygame.mouse.set_visible(True)
