@@ -59,6 +59,13 @@ class Game:
         self.damageFlashTime = 0
         self.damageFlashDuration = 0.3
 
+        self.enemyTexture = None
+
+        self.muzzleFlashTime = 0
+        self.muzzleFlashDuration = 0.1
+        self.weaponRecoil = 0
+        self.weaponRecoilRecovery = 10
+
         self.initOpenGLProjection()
 
     def generateWorld(self):
@@ -85,18 +92,33 @@ class Game:
                 x = random.uniform(-40, 40)
                 z = random.uniform(-40, 40)
 
+            enemyHeight = 2
+            onCube = False
+            yPos = enemyHeight / 2
+
+            for cube in self.cubes:
+                cx, cy, cz = cube['pos']
+                w, h, d = cube['size']
+
+                if (abs(x - cx) <= w/2 and abs(z - cz) <= d/2):
+                    yPos = cy + h/2 + enemyHeight/2
+                    onCube = True
+                    break
+
             self.enemies.append({
-                'pos': [x, 3, z],
+                'pos': [x, yPos, z],
                 'health': 100,
                 'maxHealth': 100,
-                'size': [1, 2, 1],
+                'size': [1, enemyHeight, 1],
                 'color': [0.8, 0.2, 0.2],
                 'alive': True,
                 'moveSpeed': 5,
-                'attackRange': 2,
-                'attackDamage': 5,
-                'attackCooldown': 1.0,
-                'attackTimer': 0
+                'attackRange': 2.5,
+                'attackDamage': 3,
+                'attackCooldown': 0.8,
+                'attackTimer': 0,
+                'velocity': 0,
+                'onGround': onCube
             })
 
     def showMenu(self):
@@ -313,6 +335,30 @@ class Game:
         gluPerspective(70, (self.width / self.height), 0.1, 100.0)
         glMatrixMode(GL_MODELVIEW)
 
+    def loadTexture(self, filename):
+        try:
+            import os
+            if not os.path.exists(filename):
+                print(f"Texture file not found: {filename}")
+                return None
+
+            texture_surface = pygame.image.load(filename)
+            texture_data = pygame.image.tostring(texture_surface, "RGBA", 1)
+            width = texture_surface.get_width()
+            height = texture_surface.get_height()
+
+            texture = glGenTextures(1)
+            glBindTexture(GL_TEXTURE_2D, texture)
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, texture_data)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+
+            print(f"Texture loaded successfully: {filename}")
+            return texture
+        except Exception as e:
+            print(f"Error loading texture: {e}")
+            return None
+
     def initOpenGL(self):
         glEnable(GL_DEPTH_TEST)
         glEnable(GL_LIGHTING)
@@ -329,6 +375,9 @@ class Game:
         glFogfv(GL_FOG_COLOR, (0.53, 0.8, 0.98, 1))
         glFogf(GL_FOG_DENSITY, 0.01)
 
+        self.enemyTexture = self.loadTexture("cactus_texture.png")
+        if self.enemyTexture is None:
+            self.enemyTexture = self.loadTexture("Diffuse_256x.png")
 
         pygame.mouse.set_visible(False)
         pygame.event.set_grab(True)
@@ -370,7 +419,6 @@ class Game:
 
         glPushMatrix()
         glTranslatef(x, y, z)
-        glColor3f(r, g, b)
 
         vertices = [
             [-w/2, -h/2, -d/2], [w/2, -h/2, -d/2], [w/2, h/2, -d/2], [-w/2, h/2, -d/2],
@@ -382,11 +430,27 @@ class Game:
             [2, 3, 7, 6], [0, 3, 7, 4], [1, 2, 6, 5]
         ]
 
+        texCoords = [
+            [0, 0], [1, 0], [1, 1], [0, 1]
+        ]
+
+        if self.enemyTexture is not None:
+            glEnable(GL_TEXTURE_2D)
+            glBindTexture(GL_TEXTURE_2D, self.enemyTexture)
+            glColor3f(1, 1, 1)
+        else:
+            glColor3f(r, g, b)
+
         glBegin(GL_QUADS)
         for face in faces:
-            for vertex in face:
+            for i, vertex in enumerate(face):
+                if self.enemyTexture is not None:
+                    glTexCoord2fv(texCoords[i])
                 glVertex3fv(vertices[vertex])
         glEnd()
+
+        if self.enemyTexture is not None:
+            glDisable(GL_TEXTURE_2D)
 
         glPopMatrix()
 
@@ -577,6 +641,100 @@ class Game:
         glPopMatrix()
         glMatrixMode(GL_MODELVIEW)
 
+    def drawWeapon(self):
+        glMatrixMode(GL_PROJECTION)
+        glPushMatrix()
+        glLoadIdentity()
+        gluPerspective(70, (self.width / self.height), 0.01, 10.0)
+
+        glMatrixMode(GL_MODELVIEW)
+        glPushMatrix()
+        glLoadIdentity()
+
+        weaponX = 0.3
+        weaponY = -0.2 - self.weaponRecoil * 0.05
+        weaponZ = -0.5
+
+        glTranslatef(weaponX, weaponY, weaponZ)
+        glRotatef(10, 0, 1, 0)
+        glRotatef(-5, 1, 0, 0)
+
+        glDisable(GL_FOG)
+
+        glColor3f(0.2, 0.2, 0.2)
+        glPushMatrix()
+        glScalef(0.05, 0.05, 0.2)
+        self.drawSimpleCube()
+        glPopMatrix()
+
+        glColor3f(0.3, 0.3, 0.3)
+        glPushMatrix()
+        glTranslatef(0, 0, -0.1)
+        glScalef(0.08, 0.08, 0.05)
+        self.drawSimpleCube()
+        glPopMatrix()
+
+        glEnable(GL_FOG)
+
+        if self.muzzleFlashTime > 0:
+            self.drawMuzzleFlash()
+
+        glPopMatrix()
+        glMatrixMode(GL_PROJECTION)
+        glPopMatrix()
+        glMatrixMode(GL_MODELVIEW)
+
+    def drawSimpleCube(self):
+        vertices = [
+            [-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5],
+            [-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]
+        ]
+        faces = [
+            [0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4],
+            [2, 3, 7, 6], [0, 3, 7, 4], [1, 2, 6, 5]
+        ]
+        glBegin(GL_QUADS)
+        for face in faces:
+            for vertex in face:
+                glVertex3fv(vertices[vertex])
+        glEnd()
+
+    def drawMuzzleFlash(self):
+        alpha = self.muzzleFlashTime / self.muzzleFlashDuration
+
+        glDisable(GL_LIGHTING)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE)
+
+        glPushMatrix()
+        glTranslatef(0, 0, -0.25)
+
+        size = 0.15 * alpha
+        glColor4f(1, 0.9, 0.3, alpha)
+
+        glBegin(GL_TRIANGLES)
+        for i in range(8):
+            angle1 = (i / 8.0) * 2 * math.pi
+            angle2 = ((i + 1) / 8.0) * 2 * math.pi
+
+            glVertex3f(0, 0, 0)
+            glVertex3f(math.cos(angle1) * size, math.sin(angle1) * size, 0.1)
+            glVertex3f(math.cos(angle2) * size, math.sin(angle2) * size, 0.1)
+        glEnd()
+
+        glColor4f(1, 1, 0.5, alpha * 0.5)
+        glBegin(GL_QUADS)
+        glVertex3f(-size*0.5, -size*0.5, 0)
+        glVertex3f(size*0.5, -size*0.5, 0)
+        glVertex3f(size*0.5, size*0.5, 0)
+        glVertex3f(-size*0.5, size*0.5, 0)
+        glEnd()
+
+        glPopMatrix()
+
+        glDisable(GL_BLEND)
+        glEnable(GL_LIGHTING)
+
     def render3D(self):
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         glClearColor(0.53, 0.8, 0.98, 1)
@@ -596,6 +754,7 @@ class Game:
             if enemy['alive']:
                 self.drawEnemy(enemy)
 
+        self.drawWeapon()
         self.drawCrosshair()
         self.drawHealthBar()
         self.drawDamageFlash()
@@ -608,6 +767,14 @@ class Game:
 
         if self.damageFlashTime > 0:
             self.damageFlashTime -= dt
+
+        if self.muzzleFlashTime > 0:
+            self.muzzleFlashTime -= dt
+
+        if self.weaponRecoil > 0:
+            self.weaponRecoil -= self.weaponRecoilRecovery * dt
+            if self.weaponRecoil < 0:
+                self.weaponRecoil = 0
 
         if not self.canShoot:
             self.shootTimer += dt
@@ -693,6 +860,34 @@ class Game:
 
             ex, ey, ez = enemy['pos']
 
+            enemy['velocity'] += self.gravity * dt
+            enemy['pos'][1] += enemy['velocity'] * dt
+
+            groundSize = 50
+            enemyHeight = enemy['size'][1]
+            enemyBottom = ey - enemyHeight/2
+
+            if abs(ex) <= groundSize and abs(ez) <= groundSize:
+                if enemy['pos'][1] <= enemyHeight/2:
+                    enemy['pos'][1] = enemyHeight/2
+                    enemy['velocity'] = 0
+                    enemy['onGround'] = True
+
+            for cube in self.cubes:
+                cx, cy, cz = cube['pos']
+                w, h, d = cube['size']
+
+                cubeTop = cy + h/2
+
+                if (abs(ex - cx) <= w/2 and
+                    abs(ez - cz) <= d/2 and
+                    enemy['pos'][1] - enemyHeight/2 <= cubeTop and
+                    enemy['pos'][1] - enemyHeight/2 >= cubeTop - 1.0):
+                    enemy['pos'][1] = cubeTop + enemyHeight/2
+                    enemy['velocity'] = 0
+                    enemy['onGround'] = True
+                    break
+
             toPlayerX = self.playerPos[0] - ex
             toPlayerY = self.playerPos[1] - ey
             toPlayerZ = self.playerPos[2] - ez
@@ -710,23 +905,27 @@ class Game:
             distToPlayer3D = math.sqrt(toPlayerX**2 + toPlayerY**2 + toPlayerZ**2)
 
             if distToPlayer3D <= enemy['attackRange']:
-                enemy['attackTimer'] += dt
-                if enemy['attackTimer'] >= enemy['attackCooldown']:
+                if enemy['attackTimer'] <= 0:
                     self.health -= enemy['attackDamage']
                     self.damageFlashTime = self.damageFlashDuration
-                    enemy['attackTimer'] = 0
+                    enemy['attackTimer'] = enemy['attackCooldown']
                     print(f"ENEMY ATTACKED! Health: {self.health}/{self.maxHealth}")
 
                     if self.health <= 0:
                         self.respawn()
+                else:
+                    enemy['attackTimer'] -= dt
             else:
-                enemy['attackTimer'] = 0
+                if enemy['attackTimer'] > 0:
+                    enemy['attackTimer'] -= dt
 
     def shoot(self):
         if not self.canShoot:
             return
 
         self.canShoot = False
+        self.muzzleFlashTime = self.muzzleFlashDuration
+        self.weaponRecoil = 1.0
 
         yawRad = math.radians(self.yaw)
         pitchRad = math.radians(self.pitch)
@@ -735,7 +934,7 @@ class Game:
         dirY = -math.sin(pitchRad)
         dirZ = math.cos(yawRad) * math.cos(pitchRad)
 
-        shootRange = 500
+        shootRange = 1000
         closestEnemy = None
         closestDist = shootRange
 
