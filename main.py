@@ -66,6 +66,12 @@ class Game:
         self.weaponRecoil = 0
         self.weaponRecoilRecovery = 10
 
+        # Safe house
+        self.safeHousePos = [20, 0, 20]
+        self.safeHouseSize = [6, 5, 6]
+        self.doorOpen = False
+        self.doorCooldown = 0
+
         self.initOpenGLProjection()
 
     def generateWorld(self):
@@ -641,6 +647,97 @@ class Game:
         glPopMatrix()
         glMatrixMode(GL_MODELVIEW)
 
+    def drawDoorPrompt(self):
+        """Show 'Press E to open/close door' when near safe house door"""
+        if not self.isPlayerNearDoor():
+            return
+
+        glMatrixMode(GL_PROJECTION)
+        glPushMatrix()
+        glLoadIdentity()
+        glOrtho(0, self.width, 0, self.height, -1, 1)
+        glMatrixMode(GL_MODELVIEW)
+        glPushMatrix()
+        glLoadIdentity()
+
+        glDisable(GL_DEPTH_TEST)
+        glDisable(GL_LIGHTING)
+
+        # Draw text background
+        textX = self.width // 2 - 100
+        textY = self.height // 2 + 100
+        textWidth = 200
+        textHeight = 30
+
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glColor4f(0, 0, 0, 0.6)
+        glBegin(GL_QUADS)
+        glVertex2f(textX, textY)
+        glVertex2f(textX + textWidth, textY)
+        glVertex2f(textX + textWidth, textY + textHeight)
+        glVertex2f(textX, textY + textHeight)
+        glEnd()
+
+        # Draw text outline
+        glColor3f(1, 1, 1)
+        glLineWidth(2)
+        glBegin(GL_LINE_LOOP)
+        glVertex2f(textX, textY)
+        glVertex2f(textX + textWidth, textY)
+        glVertex2f(textX + textWidth, textY + textHeight)
+        glVertex2f(textX, textY + textHeight)
+        glEnd()
+
+        glDisable(GL_BLEND)
+
+        # Render text using pygame
+        font = pygame.font.Font(None, 24)
+        if self.doorOpen:
+            text = font.render("Press E to Close Door", True, (255, 255, 255))
+        else:
+            text = font.render("Press E to Open Door", True, (255, 255, 255))
+
+        textData = pygame.image.tostring(text, "RGBA", True)
+
+        glEnable(GL_TEXTURE_2D)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+
+        texture = glGenTextures(1)
+        glBindTexture(GL_TEXTURE_2D, texture)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, text.get_width(), text.get_height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, textData)
+
+        glColor3f(1, 1, 1)
+        tw, th = text.get_width(), text.get_height()
+        tx = self.width // 2 - tw // 2
+        ty = self.height // 2 + 100 + 5
+
+        glBegin(GL_QUADS)
+        glTexCoord2f(0, 0)
+        glVertex2f(tx, ty)
+        glTexCoord2f(1, 0)
+        glVertex2f(tx + tw, ty)
+        glTexCoord2f(1, 1)
+        glVertex2f(tx + tw, ty + th)
+        glTexCoord2f(0, 1)
+        glVertex2f(tx, ty + th)
+        glEnd()
+
+        glDeleteTextures([texture])
+        glDisable(GL_TEXTURE_2D)
+        glDisable(GL_BLEND)
+
+        glEnable(GL_DEPTH_TEST)
+        glEnable(GL_LIGHTING)
+
+        glPopMatrix()
+        glMatrixMode(GL_PROJECTION)
+        glPopMatrix()
+        glMatrixMode(GL_MODELVIEW)
+
     def drawWeapon(self):
         glMatrixMode(GL_PROJECTION)
         glPushMatrix()
@@ -735,6 +832,103 @@ class Game:
         glDisable(GL_BLEND)
         glEnable(GL_LIGHTING)
 
+    def drawSafeHouse(self):
+        x, y, z = self.safeHousePos
+        w, h, d = self.safeHouseSize
+
+        # Draw walls (brown color)
+        wallColor = [0.6, 0.4, 0.2]
+
+        # Back wall
+        glColor3f(*wallColor)
+        glBegin(GL_QUADS)
+        glVertex3f(x - w/2, y, z - d/2)
+        glVertex3f(x + w/2, y, z - d/2)
+        glVertex3f(x + w/2, y + h, z - d/2)
+        glVertex3f(x - w/2, y + h, z - d/2)
+        glEnd()
+
+        # Left wall
+        glBegin(GL_QUADS)
+        glVertex3f(x - w/2, y, z - d/2)
+        glVertex3f(x - w/2, y, z + d/2)
+        glVertex3f(x - w/2, y + h, z + d/2)
+        glVertex3f(x - w/2, y + h, z - d/2)
+        glEnd()
+
+        # Right wall
+        glBegin(GL_QUADS)
+        glVertex3f(x + w/2, y, z - d/2)
+        glVertex3f(x + w/2, y, z + d/2)
+        glVertex3f(x + w/2, y + h, z + d/2)
+        glVertex3f(x + w/2, y + h, z - d/2)
+        glEnd()
+
+        # Roof (darker brown)
+        glColor3f(0.5, 0.3, 0.1)
+        glBegin(GL_QUADS)
+        glVertex3f(x - w/2, y + h, z - d/2)
+        glVertex3f(x + w/2, y + h, z - d/2)
+        glVertex3f(x + w/2, y + h, z + d/2)
+        glVertex3f(x - w/2, y + h, z + d/2)
+        glEnd()
+
+        # Floor
+        glColor3f(0.4, 0.3, 0.15)
+        glBegin(GL_QUADS)
+        glVertex3f(x - w/2, y, z - d/2)
+        glVertex3f(x + w/2, y, z - d/2)
+        glVertex3f(x + w/2, y, z + d/2)
+        glVertex3f(x - w/2, y, z + d/2)
+        glEnd()
+
+        # Front wall with door opening
+        doorWidth = 1.5
+        doorHeight = 3
+
+        # Left part of front wall
+        glColor3f(*wallColor)
+        glBegin(GL_QUADS)
+        glVertex3f(x - w/2, y, z + d/2)
+        glVertex3f(x - doorWidth/2, y, z + d/2)
+        glVertex3f(x - doorWidth/2, y + h, z + d/2)
+        glVertex3f(x - w/2, y + h, z + d/2)
+        glEnd()
+
+        # Right part of front wall
+        glBegin(GL_QUADS)
+        glVertex3f(x + doorWidth/2, y, z + d/2)
+        glVertex3f(x + w/2, y, z + d/2)
+        glVertex3f(x + w/2, y + h, z + d/2)
+        glVertex3f(x + doorWidth/2, y + h, z + d/2)
+        glEnd()
+
+        # Top part of front wall (above door)
+        glBegin(GL_QUADS)
+        glVertex3f(x - doorWidth/2, y + doorHeight, z + d/2)
+        glVertex3f(x + doorWidth/2, y + doorHeight, z + d/2)
+        glVertex3f(x + doorWidth/2, y + h, z + d/2)
+        glVertex3f(x - doorWidth/2, y + h, z + d/2)
+        glEnd()
+
+        # Door (if closed)
+        if not self.doorOpen:
+            glColor3f(0.3, 0.2, 0.1)
+            glBegin(GL_QUADS)
+            glVertex3f(x - doorWidth/2, y, z + d/2 + 0.01)
+            glVertex3f(x + doorWidth/2, y, z + d/2 + 0.01)
+            glVertex3f(x + doorWidth/2, y + doorHeight, z + d/2 + 0.01)
+            glVertex3f(x - doorWidth/2, y + doorHeight, z + d/2 + 0.01)
+            glEnd()
+
+            # Door handle
+            glColor3f(0.8, 0.8, 0.1)
+            glPushMatrix()
+            glTranslatef(x + doorWidth/2 - 0.3, y + doorHeight/2, z + d/2 + 0.05)
+            glScalef(0.15, 0.15, 0.15)
+            self.drawSimpleCube()
+            glPopMatrix()
+
     def render3D(self):
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         glClearColor(0.53, 0.8, 0.98, 1)
@@ -747,6 +941,8 @@ class Game:
 
         self.drawCube([0, -1, 0], [100, 1, 100], [0.35, 0.55, 0.25])
 
+        self.drawSafeHouse()
+
         for cube in self.cubes:
             self.drawCube(cube['pos'], cube['size'], cube['color'])
 
@@ -758,6 +954,7 @@ class Game:
         self.drawCrosshair()
         self.drawHealthBar()
         self.drawDamageFlash()
+        self.drawDoorPrompt()
 
         pygame.display.flip()
 
@@ -782,6 +979,9 @@ class Game:
                 self.canShoot = True
                 self.shootTimer = 0
 
+        if self.doorCooldown > 0:
+            self.doorCooldown -= dt
+
         moveX = 0
         moveZ = 0
 
@@ -803,8 +1003,14 @@ class Game:
         forward = [math.sin(yawRad), 0, math.cos(yawRad)]
         right = [math.cos(yawRad), 0, -math.sin(yawRad)]
 
-        self.playerPos[0] += (forward[0] * moveZ + right[0] * moveX) * self.moveSpeed * dt
-        self.playerPos[2] += (forward[2] * moveZ + right[2] * moveX) * self.moveSpeed * dt
+        # Calculate new position
+        newX = self.playerPos[0] + (forward[0] * moveZ + right[0] * moveX) * self.moveSpeed * dt
+        newZ = self.playerPos[2] + (forward[2] * moveZ + right[2] * moveX) * self.moveSpeed * dt
+
+        # Check collision with safe house walls
+        if self.canMoveToPosition(newX, newZ, self.playerPos[1]):
+            self.playerPos[0] = newX
+            self.playerPos[2] = newZ
 
         self.playerVelocity[1] += self.gravity * dt
         self.playerPos[1] += self.playerVelocity[1] * dt
@@ -894,17 +1100,39 @@ class Game:
 
             distToPlayer = math.sqrt(toPlayerX**2 + toPlayerZ**2)
 
+            # Check if player is in safe house
+            playerInSafeHouse = self.isPlayerInSafeHouse()
+
             if distToPlayer > 0.5:
                 dirX = toPlayerX / distToPlayer
                 dirZ = toPlayerZ / distToPlayer
 
                 if distToPlayer > enemy['attackRange']:
-                    enemy['pos'][0] += dirX * enemy['moveSpeed'] * dt
-                    enemy['pos'][2] += dirZ * enemy['moveSpeed'] * dt
+                    # Calculate new position
+                    newX = enemy['pos'][0] + dirX * enemy['moveSpeed'] * dt
+                    newZ = enemy['pos'][2] + dirZ * enemy['moveSpeed'] * dt
+
+                    # Check if enemy can move to new position (check safe house boundary)
+                    if self.canEnemyEnterSafeHouse([ex, ez], [newX, enemy['pos'][1], newZ]):
+                        enemy['pos'][0] = newX
+                        enemy['pos'][2] = newZ
 
             distToPlayer3D = math.sqrt(toPlayerX**2 + toPlayerY**2 + toPlayerZ**2)
 
-            if distToPlayer3D <= enemy['attackRange']:
+            # Check if player is protected by safe house
+            # Player is safe if: in safe house AND (door is closed OR enemy is outside)
+            playerProtected = False
+            if playerInSafeHouse:
+                # Check if enemy is also inside safe house
+                enemyInSafeHouse = (abs(ex - self.safeHousePos[0]) < self.safeHouseSize[0]/2 - 0.5 and
+                                   abs(ez - self.safeHousePos[2]) < self.safeHouseSize[2]/2 - 0.5)
+
+                # Player is protected if door is closed OR enemy is outside
+                if not self.doorOpen or not enemyInSafeHouse:
+                    playerProtected = True
+
+            # Only attack if player is not protected
+            if distToPlayer3D <= enemy['attackRange'] and not playerProtected:
                 if enemy['attackTimer'] <= 0:
                     self.health -= enemy['attackDamage']
                     self.damageFlashTime = self.damageFlashDuration
@@ -934,7 +1162,7 @@ class Game:
         dirY = -math.sin(pitchRad)
         dirZ = math.cos(yawRad) * math.cos(pitchRad)
 
-        shootRange = 1000
+        shootRange = 10000
         closestEnemy = None
         closestDist = shootRange
 
@@ -975,6 +1203,143 @@ class Game:
             closestEnemy['health'] -= 25
             if closestEnemy['health'] <= 0:
                 closestEnemy['alive'] = False
+
+    def canMoveToPosition(self, newX, newZ, newY):
+        """Check if player can move to a position (checks safe house wall collisions)"""
+        x, y, z = self.safeHousePos
+        w, h, d = self.safeHouseSize
+
+        # Player collision radius (thin to allow close approach)
+        playerRadius = 0.3
+
+        # Door parameters
+        doorWidth = 1.5
+        doorHeight = 3
+
+        # Get old position
+        oldX = self.playerPos[0]
+        oldZ = self.playerPos[2]
+
+        # Check if at door level
+        atDoorLevel = newY < doorHeight
+
+        # Define wall positions
+        frontWallZ = z + d/2
+        backWallZ = z - d/2
+        leftWallX = x - w/2
+        rightWallX = x + w/2
+
+        # Check if crossing front wall (with door)
+        if (oldZ <= frontWallZ and newZ > frontWallZ) or (oldZ >= frontWallZ and newZ < frontWallZ):
+            # Trying to cross front wall
+            if abs(newX - x) < w/2:  # Within house X bounds
+                # Check if going through door opening
+                if abs(newX - x) < doorWidth/2 and atDoorLevel and self.doorOpen:
+                    return True  # Can pass through open door
+                else:
+                    return False  # Blocked by wall or closed door
+
+        # Check if crossing back wall
+        if (oldZ >= backWallZ and newZ < backWallZ) or (oldZ <= backWallZ and newZ > backWallZ):
+            if abs(newX - x) < w/2:  # Within house X bounds
+                return False  # Blocked by back wall
+
+        # Check if crossing left wall
+        if (oldX >= leftWallX and newX < leftWallX) or (oldX <= leftWallX and newX > leftWallX):
+            if abs(newZ - z) < d/2:  # Within house Z bounds
+                return False  # Blocked by left wall
+
+        # Check if crossing right wall
+        if (oldX <= rightWallX and newX > rightWallX) or (oldX >= rightWallX and newX < rightWallX):
+            if abs(newZ - z) < d/2:  # Within house Z bounds
+                return False  # Blocked by right wall
+
+        # No wall crossing detected, allow movement
+        return True
+
+    def isPlayerNearDoor(self):
+        """Check if player is near the safe house door"""
+        x, y, z = self.safeHousePos
+        w, h, d = self.safeHouseSize
+
+        # Door is on the front wall (z + d/2)
+        doorZ = z + d/2
+        doorX = x
+
+        distX = abs(self.playerPos[0] - doorX)
+        distZ = abs(self.playerPos[2] - doorZ)
+
+        # Player is near door if within 3 units
+        return distX < 2 and distZ < 3
+
+    def toggleDoor(self):
+        """Toggle door open/closed if player is near"""
+        if self.isPlayerNearDoor():
+            self.doorOpen = not self.doorOpen
+            self.doorCooldown = 0.5
+
+    def isPlayerInSafeHouse(self):
+        """Check if player is inside the safe house"""
+        x, y, z = self.safeHousePos
+        w, h, d = self.safeHouseSize
+
+        return (abs(self.playerPos[0] - x) < w/2 - 0.5 and
+                abs(self.playerPos[2] - z) < d/2 - 0.5 and
+                self.playerPos[1] < y + h)
+
+    def canEnemyEnterSafeHouse(self, oldPos, enemyPos):
+        """Check if enemy can move to a position (checks safe house wall collisions)"""
+        x, y, z = self.safeHousePos
+        w, h, d = self.safeHouseSize
+
+        oldX, oldZ = oldPos
+        newX, newY, newZ = enemyPos
+
+        # Enemy size/collision buffer (larger to prevent clipping through walls)
+        enemyBuffer = 1.0
+
+        # Door parameters
+        doorWidth = 1.5
+        doorHeight = 3
+
+        # Check if at door level
+        atDoorLevel = newY < doorHeight
+
+        # Define wall positions with buffer
+        frontWallZ = z + d/2
+        backWallZ = z - d/2
+        leftWallX = x - w/2
+        rightWallX = x + w/2
+
+        # Check if enemy is trying to get too close to front wall
+        if abs(newZ - frontWallZ) < enemyBuffer:
+            # Near front wall
+            if abs(newX - x) < w/2 + enemyBuffer:  # Within house X bounds (with buffer)
+                # Check if going through door opening
+                if abs(newX - x) < doorWidth/2 and atDoorLevel and self.doorOpen:
+                    # Only allow if moving through center of door
+                    return True
+                else:
+                    # Too close to wall or closed door - block movement
+                    return False
+
+        # Check if enemy is trying to get too close to back wall
+        if abs(newZ - backWallZ) < enemyBuffer:
+            if abs(newX - x) < w/2 + enemyBuffer:  # Within house X bounds
+                return False  # Too close to back wall
+
+        # Check if enemy is trying to get too close to left wall
+        if abs(newX - leftWallX) < enemyBuffer:
+            if abs(newZ - z) < d/2 + enemyBuffer:  # Within house Z bounds
+                return False  # Too close to left wall
+
+        # Check if enemy is trying to get too close to right wall
+        if abs(newX - rightWallX) < enemyBuffer:
+            if abs(newZ - z) < d/2 + enemyBuffer:  # Within house Z bounds
+                return False  # Too close to right wall
+
+        # No wall collision detected, allow movement
+        return True
 
     def respawn(self):
         self.gameOver = True
@@ -1050,6 +1415,8 @@ class Game:
                     if event.key == K_SPACE and not self.isJumping:
                         self.playerVelocity[1] = self.jumpStrength
                         self.isJumping = True
+                    if event.key == K_e and self.doorCooldown <= 0:
+                        self.toggleDoor()
                     if event.key == K_ESCAPE:
                         self.inGame = False
                         pygame.mouse.set_visible(True)
