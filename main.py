@@ -79,6 +79,17 @@ class Game:
         self.healthButtonMessageTime = 0
         self.healthButtonMessageDuration = 3  # Show message for 3 seconds
 
+        # Particle system
+        self.particles = []
+
+        # Dynamic torch light
+        self.torchLightEnabled = True
+        self.torchFlicker = 0
+
+        # Ground and building textures
+        self.groundTexture = None
+        self.buildingTexture = None
+
         self.initOpenGLProjection()
 
     def generateWorld(self):
@@ -372,16 +383,84 @@ class Game:
             print(f"Error loading texture: {e}")
             return None
 
+    def createGroundTexture(self):
+        """Create a procedural ground texture (grass/dirt)"""
+        size = 64
+        texture_surface = pygame.Surface((size, size))
+
+        for x in range(size):
+            for y in range(size):
+                # Create grass-like pattern
+                base_green = 60 + random.randint(-10, 10)
+                green_variation = 80 + random.randint(-20, 20)
+                brown = 40 + random.randint(-10, 10)
+                texture_surface.set_at((x, y), (brown, base_green + green_variation, brown))
+
+        texture_data = pygame.image.tostring(texture_surface, "RGB", 0)
+        texture = glGenTextures(1)
+        glBindTexture(GL_TEXTURE_2D, texture)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, size, size, 0, GL_RGB, GL_UNSIGNED_BYTE, texture_data)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
+
+        print("Ground texture created successfully")
+        return texture
+
+    def createBuildingTexture(self):
+        """Create a procedural building texture (brick/concrete)"""
+        size = 64
+        texture_surface = pygame.Surface((size, size))
+
+        for x in range(size):
+            for y in range(size):
+                # Create brick-like pattern
+                brick_row = (y // 8) % 2
+                brick_col = ((x + brick_row * 4) // 8)
+
+                if (x % 8 == 0) or (y % 8 == 0):
+                    # Mortar lines
+                    color = (100 + random.randint(-5, 5), 100 + random.randint(-5, 5), 100 + random.randint(-5, 5))
+                else:
+                    # Brick color
+                    base = 140 + random.randint(-20, 20)
+                    color = (base, base - 20, base - 40)
+
+                texture_surface.set_at((x, y), color)
+
+        texture_data = pygame.image.tostring(texture_surface, "RGB", 0)
+        texture = glGenTextures(1)
+        glBindTexture(GL_TEXTURE_2D, texture)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, size, size, 0, GL_RGB, GL_UNSIGNED_BYTE, texture_data)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
+
+        print("Building texture created successfully")
+        return texture
+
     def initOpenGL(self):
         glEnable(GL_DEPTH_TEST)
         glEnable(GL_LIGHTING)
         glEnable(GL_LIGHT0)
+        glEnable(GL_LIGHT1)  # Dynamic torch light
         glEnable(GL_COLOR_MATERIAL)
         glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE)
 
+        # Static ambient light
         glLight(GL_LIGHT0, GL_POSITION, (5, 10, 5, 1))
         glLight(GL_LIGHT0, GL_AMBIENT, (0.5, 0.5, 0.6, 1))
         glLight(GL_LIGHT0, GL_DIFFUSE, (1, 0.95, 0.8, 1))
+
+        # Dynamic torch light (will be updated in render)
+        glLight(GL_LIGHT1, GL_AMBIENT, (0.3, 0.2, 0.1, 1))
+        glLight(GL_LIGHT1, GL_DIFFUSE, (1.0, 0.7, 0.3, 1))
+        glLight(GL_LIGHT1, GL_SPECULAR, (1.0, 0.8, 0.4, 1))
+        glLight(GL_LIGHT1, GL_CONSTANT_ATTENUATION, 1.0)
+        glLight(GL_LIGHT1, GL_LINEAR_ATTENUATION, 0.09)
+        glLight(GL_LIGHT1, GL_QUADRATIC_ATTENUATION, 0.032)
 
         glEnable(GL_FOG)
         glFogi(GL_FOG_MODE, GL_EXP)
@@ -392,17 +471,20 @@ class Game:
         if self.enemyTexture is None:
             self.enemyTexture = self.loadTexture("Diffuse_256x.png")
 
+        # Create procedural textures
+        self.groundTexture = self.createGroundTexture()
+        self.buildingTexture = self.createBuildingTexture()
+
         pygame.mouse.set_visible(False)
         pygame.event.set_grab(True)
 
-    def drawCube(self, pos, size, color):
+    def drawCube(self, pos, size, color, use_texture=True):
         x, y, z = pos
         w, h, d = size
         r, g, b = color
 
         glPushMatrix()
         glTranslatef(x, y, z)
-        glColor3f(r, g, b)
 
         vertices = [
             [-w/2, -h/2, -d/2], [w/2, -h/2, -d/2], [w/2, h/2, -d/2], [-w/2, h/2, -d/2],
@@ -414,11 +496,28 @@ class Game:
             [2, 3, 7, 6], [0, 3, 7, 4], [1, 2, 6, 5]
         ]
 
+        texCoords = [
+            [0, 0], [1, 0], [1, 1], [0, 1]
+        ]
+
+        # Use building texture if available
+        if use_texture and self.buildingTexture is not None:
+            glEnable(GL_TEXTURE_2D)
+            glBindTexture(GL_TEXTURE_2D, self.buildingTexture)
+            glColor3f(r, g, b)
+        else:
+            glColor3f(r, g, b)
+
         glBegin(GL_QUADS)
         for face in faces:
-            for vertex in face:
+            for i, vertex in enumerate(face):
+                if use_texture and self.buildingTexture is not None:
+                    glTexCoord2fv(texCoords[i])
                 glVertex3fv(vertices[vertex])
         glEnd()
+
+        if use_texture and self.buildingTexture is not None:
+            glDisable(GL_TEXTURE_2D)
 
         glPopMatrix()
 
@@ -1051,33 +1150,54 @@ class Game:
         x, y, z = self.safeHousePos
         w, h, d = self.safeHouseSize
 
-        # Draw walls (brown color)
+        # Draw walls with texture
         wallColor = [0.6, 0.4, 0.2]
 
+        if self.buildingTexture is not None:
+            glEnable(GL_TEXTURE_2D)
+            glBindTexture(GL_TEXTURE_2D, self.buildingTexture)
+            glColor3f(*wallColor)
+        else:
+            glColor3f(*wallColor)
+
         # Back wall
-        glColor3f(*wallColor)
         glBegin(GL_QUADS)
+        glTexCoord2f(0, 0)
         glVertex3f(x - w/2, y, z - d/2)
+        glTexCoord2f(2, 0)
         glVertex3f(x + w/2, y, z - d/2)
+        glTexCoord2f(2, 1)
         glVertex3f(x + w/2, y + h, z - d/2)
+        glTexCoord2f(0, 1)
         glVertex3f(x - w/2, y + h, z - d/2)
         glEnd()
 
         # Left wall
         glBegin(GL_QUADS)
+        glTexCoord2f(0, 0)
         glVertex3f(x - w/2, y, z - d/2)
+        glTexCoord2f(2, 0)
         glVertex3f(x - w/2, y, z + d/2)
+        glTexCoord2f(2, 1)
         glVertex3f(x - w/2, y + h, z + d/2)
+        glTexCoord2f(0, 1)
         glVertex3f(x - w/2, y + h, z - d/2)
         glEnd()
 
         # Right wall
         glBegin(GL_QUADS)
+        glTexCoord2f(0, 0)
         glVertex3f(x + w/2, y, z - d/2)
+        glTexCoord2f(2, 0)
         glVertex3f(x + w/2, y, z + d/2)
+        glTexCoord2f(2, 1)
         glVertex3f(x + w/2, y + h, z + d/2)
+        glTexCoord2f(0, 1)
         glVertex3f(x + w/2, y + h, z - d/2)
         glEnd()
+
+        if self.buildingTexture is not None:
+            glDisable(GL_TEXTURE_2D)
 
         # Roof (darker brown)
         glColor3f(0.5, 0.3, 0.1)
@@ -1193,26 +1313,183 @@ class Game:
 
         glLineWidth(1)
 
+    def createParticles(self, pos, count, color, velocity_multiplier=1.0):
+        """Create particles at a given position"""
+        for i in range(count):
+            particle = {
+                'pos': list(pos),
+                'velocity': [
+                    random.uniform(-1, 1) * velocity_multiplier,
+                    random.uniform(0.5, 2) * velocity_multiplier,
+                    random.uniform(-1, 1) * velocity_multiplier
+                ],
+                'color': color,
+                'lifetime': random.uniform(0.5, 1.5),
+                'maxLifetime': random.uniform(0.5, 1.5),
+                'size': random.uniform(0.05, 0.15)
+            }
+            self.particles.append(particle)
+
+    def updateParticles(self, dt):
+        """Update all particles"""
+        for particle in self.particles[:]:
+            particle['lifetime'] -= dt
+
+            if particle['lifetime'] <= 0:
+                self.particles.remove(particle)
+                continue
+
+            # Update position
+            particle['pos'][0] += particle['velocity'][0] * dt
+            particle['pos'][1] += particle['velocity'][1] * dt
+            particle['pos'][2] += particle['velocity'][2] * dt
+
+            # Apply gravity
+            particle['velocity'][1] -= 9.8 * dt
+
+            # Air resistance
+            particle['velocity'][0] *= 0.95
+            particle['velocity'][2] *= 0.95
+
+    def drawParticles(self):
+        """Draw all particles"""
+        glDisable(GL_LIGHTING)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glDepthMask(GL_FALSE)
+
+        for particle in self.particles:
+            alpha = particle['lifetime'] / particle['maxLifetime']
+
+            glPushMatrix()
+            glTranslatef(*particle['pos'])
+
+            # Billboard effect - always face camera
+            glRotatef(-self.yaw, 0, 1, 0)
+            glRotatef(self.pitch, 1, 0, 0)
+
+            size = particle['size']
+            r, g, b = particle['color']
+            glColor4f(r, g, b, alpha)
+
+            glBegin(GL_QUADS)
+            glVertex3f(-size, -size, 0)
+            glVertex3f(size, -size, 0)
+            glVertex3f(size, size, 0)
+            glVertex3f(-size, size, 0)
+            glEnd()
+
+            glPopMatrix()
+
+        glDepthMask(GL_TRUE)
+        glDisable(GL_BLEND)
+        glEnable(GL_LIGHTING)
+
+    def updateDynamicLight(self):
+        """Update dynamic torch light position to follow player"""
+        if self.torchLightEnabled:
+            # Add flickering effect
+            self.torchFlicker += 0.1
+            flicker = 0.9 + math.sin(self.torchFlicker * 5) * 0.1
+
+            # Position light slightly in front and above player
+            yawRad = math.radians(self.yaw)
+            lightX = self.playerPos[0] + math.sin(yawRad) * 0.5
+            lightY = self.playerPos[1] + 1.5
+            lightZ = self.playerPos[2] - math.cos(yawRad) * 0.5
+
+            glLight(GL_LIGHT1, GL_POSITION, (lightX, lightY, lightZ, 1))
+            glLight(GL_LIGHT1, GL_DIFFUSE, (1.0 * flicker, 0.7 * flicker, 0.3 * flicker, 1))
+
+    def drawShadow(self, pos, size):
+        """Draw a simple shadow under an object"""
+        x, z = pos[0], pos[2]
+        shadowSize = max(size[0], size[2]) * 0.8
+        shadowY = -0.99  # Just above ground
+
+        glDisable(GL_LIGHTING)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glDepthMask(GL_FALSE)
+
+        glColor4f(0, 0, 0, 0.3)
+        glBegin(GL_QUADS)
+        glVertex3f(x - shadowSize/2, shadowY, z - shadowSize/2)
+        glVertex3f(x + shadowSize/2, shadowY, z - shadowSize/2)
+        glVertex3f(x + shadowSize/2, shadowY, z + shadowSize/2)
+        glVertex3f(x - shadowSize/2, shadowY, z + shadowSize/2)
+        glEnd()
+
+        glDepthMask(GL_TRUE)
+        glDisable(GL_BLEND)
+        glEnable(GL_LIGHTING)
+
+    def drawGround(self):
+        """Draw textured ground plane"""
+        if self.groundTexture is not None:
+            glEnable(GL_TEXTURE_2D)
+            glBindTexture(GL_TEXTURE_2D, self.groundTexture)
+            glColor3f(1, 1, 1)
+        else:
+            glColor3f(0.35, 0.55, 0.25)
+
+        # Draw large ground plane
+        size = 100
+        texRepeat = 20
+
+        glBegin(GL_QUADS)
+        glNormal3f(0, 1, 0)
+        glTexCoord2f(0, 0)
+        glVertex3f(-size/2, -1, -size/2)
+        glTexCoord2f(texRepeat, 0)
+        glVertex3f(size/2, -1, -size/2)
+        glTexCoord2f(texRepeat, texRepeat)
+        glVertex3f(size/2, -1, size/2)
+        glTexCoord2f(0, texRepeat)
+        glVertex3f(-size/2, -1, size/2)
+        glEnd()
+
+        if self.groundTexture is not None:
+            glDisable(GL_TEXTURE_2D)
+
     def render3D(self):
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         glClearColor(0.53, 0.8, 0.98, 1)
 
         glLoadIdentity()
 
+        # Update dynamic torch light
+        self.updateDynamicLight()
+
         glRotatef(-self.pitch, 1, 0, 0)
         glRotatef(-self.yaw, 0, 1, 0)
         glTranslatef(-self.playerPos[0], -self.playerPos[1], -self.playerPos[2])
 
-        self.drawCube([0, -1, 0], [100, 1, 100], [0.35, 0.55, 0.25])
+        # Draw ground with texture
+        self.drawGround()
 
         self.drawSafeHouse()
 
+        # Draw shadows for cubes
         for cube in self.cubes:
-            self.drawCube(cube['pos'], cube['size'], cube['color'])
+            self.drawShadow(cube['pos'], cube['size'])
 
+        # Draw cubes
+        for cube in self.cubes:
+            self.drawCube(cube['pos'], cube['size'], cube['color'], use_texture=True)
+
+        # Draw shadows for enemies
+        for enemy in self.enemies:
+            if enemy['alive']:
+                self.drawShadow(enemy['pos'], enemy['size'])
+
+        # Draw enemies
         for enemy in self.enemies:
             if enemy['alive']:
                 self.drawEnemy(enemy)
+
+        # Draw particles
+        self.drawParticles()
 
         self.drawWeapon()
         self.drawCrosshair()
@@ -1329,6 +1606,9 @@ class Game:
         else:
             self.voidDamageTimer = 0
 
+        # Update particles
+        self.updateParticles(dt)
+
         self.updateEnemies(dt)
 
     def updateEnemies(self, dt):
@@ -1409,6 +1689,10 @@ class Game:
                     self.health -= enemy['attackDamage']
                     self.damageFlashTime = self.damageFlashDuration
                     enemy['attackTimer'] = enemy['attackCooldown']
+
+                    # Create red particles when player takes damage
+                    self.createParticles(self.playerPos, 5, (1.0, 0.0, 0.0), velocity_multiplier=1.5)
+
                     print(f"ENEMY ATTACKED! Health: {self.health}/{self.maxHealth}")
 
                     if self.health <= 0:
@@ -1427,8 +1711,15 @@ class Game:
         self.muzzleFlashTime = self.muzzleFlashDuration
         self.weaponRecoil = 1.0
 
+        # Create muzzle flash particles
         yawRad = math.radians(self.yaw)
         pitchRad = math.radians(self.pitch)
+        muzzlePos = [
+            self.playerPos[0] + math.sin(yawRad) * 0.5,
+            self.playerPos[1] + 0.5,
+            self.playerPos[2] - math.cos(yawRad) * 0.5
+        ]
+        self.createParticles(muzzlePos, 5, (1.0, 0.9, 0.3), velocity_multiplier=0.5)
 
         dirX = math.sin(yawRad) * math.cos(pitchRad)
         dirY = -math.sin(pitchRad)
@@ -1473,8 +1764,15 @@ class Game:
 
         if closestEnemy:
             closestEnemy['health'] -= 25
+
+            # Create blood particles when enemy is hit
+            enemyPos = closestEnemy['pos']
+            self.createParticles(enemyPos, 8, (0.8, 0.1, 0.1), velocity_multiplier=2.0)
+
             if closestEnemy['health'] <= 0:
                 closestEnemy['alive'] = False
+                # Create more particles when enemy dies
+                self.createParticles(enemyPos, 15, (0.8, 0.1, 0.1), velocity_multiplier=3.0)
 
     def canMoveToPosition(self, newX, newZ, newY):
         """Check if player can move to a position (checks safe house wall collisions)"""
