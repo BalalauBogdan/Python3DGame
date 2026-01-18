@@ -49,6 +49,16 @@ class Game:
         self.cubes = []
         self.generateWorld()
 
+        self.enemies = []
+        self.generateEnemies()
+
+        self.canShoot = True
+        self.shootCooldown = 0.3
+        self.shootTimer = 0
+
+        self.damageFlashTime = 0
+        self.damageFlashDuration = 0.3
+
         self.initOpenGLProjection()
 
     def generateWorld(self):
@@ -65,6 +75,28 @@ class Game:
                 'pos': [x, height/2, z],
                 'size': [width, height, depth],
                 'color': [r, g, b]
+            })
+
+    def generateEnemies(self):
+        for i in range(5):
+            x = random.uniform(-40, 40)
+            z = random.uniform(-40, 40)
+            while math.sqrt(x**2 + z**2) < 10:
+                x = random.uniform(-40, 40)
+                z = random.uniform(-40, 40)
+
+            self.enemies.append({
+                'pos': [x, 3, z],
+                'health': 100,
+                'maxHealth': 100,
+                'size': [1, 2, 1],
+                'color': [0.8, 0.2, 0.2],
+                'alive': True,
+                'moveSpeed': 5,
+                'attackRange': 2,
+                'attackDamage': 5,
+                'attackCooldown': 1.0,
+                'attackTimer': 0
             })
 
     def showMenu(self):
@@ -328,6 +360,94 @@ class Game:
 
         glPopMatrix()
 
+    def drawEnemy(self, enemy):
+        if not enemy['alive']:
+            return
+
+        x, y, z = enemy['pos']
+        w, h, d = enemy['size']
+        r, g, b = enemy['color']
+
+        glPushMatrix()
+        glTranslatef(x, y, z)
+        glColor3f(r, g, b)
+
+        vertices = [
+            [-w/2, -h/2, -d/2], [w/2, -h/2, -d/2], [w/2, h/2, -d/2], [-w/2, h/2, -d/2],
+            [-w/2, -h/2, d/2], [w/2, -h/2, d/2], [w/2, h/2, d/2], [-w/2, h/2, d/2]
+        ]
+
+        faces = [
+            [0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4],
+            [2, 3, 7, 6], [0, 3, 7, 4], [1, 2, 6, 5]
+        ]
+
+        glBegin(GL_QUADS)
+        for face in faces:
+            for vertex in face:
+                glVertex3fv(vertices[vertex])
+        glEnd()
+
+        glPopMatrix()
+
+        self.drawEnemyHealthBar(enemy)
+
+    def drawEnemyHealthBar(self, enemy):
+        x, y, z = enemy['pos']
+        h = enemy['size'][1]
+
+        healthPercent = enemy['health'] / enemy['maxHealth']
+
+        glDisable(GL_LIGHTING)
+        glDisable(GL_DEPTH_TEST)
+
+        glPushMatrix()
+        glTranslatef(x, y + h/2 + 0.5, z)
+
+        glRotatef(-self.yaw, 0, 1, 0)
+        glRotatef(self.pitch, 1, 0, 0)
+
+        barWidth = 1.5
+        barHeight = 0.15
+
+        glColor3f(0.2, 0.2, 0.2)
+        glBegin(GL_QUADS)
+        glVertex3f(-barWidth/2, 0, 0)
+        glVertex3f(barWidth/2, 0, 0)
+        glVertex3f(barWidth/2, barHeight, 0)
+        glVertex3f(-barWidth/2, barHeight, 0)
+        glEnd()
+
+        healthWidth = barWidth * healthPercent
+
+        if healthPercent > 0.6:
+            glColor3f(0, 1, 0)
+        elif healthPercent > 0.3:
+            glColor3f(1, 1, 0)
+        else:
+            glColor3f(1, 0, 0)
+
+        glBegin(GL_QUADS)
+        glVertex3f(-barWidth/2, 0, 0)
+        glVertex3f(-barWidth/2 + healthWidth, 0, 0)
+        glVertex3f(-barWidth/2 + healthWidth, barHeight, 0)
+        glVertex3f(-barWidth/2, barHeight, 0)
+        glEnd()
+
+        glColor3f(1, 1, 1)
+        glLineWidth(2)
+        glBegin(GL_LINE_LOOP)
+        glVertex3f(-barWidth/2, 0, 0)
+        glVertex3f(barWidth/2, 0, 0)
+        glVertex3f(barWidth/2, barHeight, 0)
+        glVertex3f(-barWidth/2, barHeight, 0)
+        glEnd()
+
+        glPopMatrix()
+
+        glEnable(GL_DEPTH_TEST)
+        glEnable(GL_LIGHTING)
+
     def drawCrosshair(self):
         glMatrixMode(GL_PROJECTION)
         glPushMatrix()
@@ -420,6 +540,43 @@ class Game:
         glPopMatrix()
         glMatrixMode(GL_MODELVIEW)
 
+    def drawDamageFlash(self):
+        if self.damageFlashTime <= 0:
+            return
+
+        alpha = self.damageFlashTime / self.damageFlashDuration
+
+        glMatrixMode(GL_PROJECTION)
+        glPushMatrix()
+        glLoadIdentity()
+        glOrtho(0, self.width, 0, self.height, -1, 1)
+        glMatrixMode(GL_MODELVIEW)
+        glPushMatrix()
+        glLoadIdentity()
+
+        glDisable(GL_DEPTH_TEST)
+        glDisable(GL_LIGHTING)
+
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+
+        glColor4f(1, 0, 0, alpha * 0.3)
+        glBegin(GL_QUADS)
+        glVertex2f(0, 0)
+        glVertex2f(self.width, 0)
+        glVertex2f(self.width, self.height)
+        glVertex2f(0, self.height)
+        glEnd()
+
+        glDisable(GL_BLEND)
+        glEnable(GL_DEPTH_TEST)
+        glEnable(GL_LIGHTING)
+
+        glPopMatrix()
+        glMatrixMode(GL_PROJECTION)
+        glPopMatrix()
+        glMatrixMode(GL_MODELVIEW)
+
     def render3D(self):
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         glClearColor(0.53, 0.8, 0.98, 1)
@@ -435,14 +592,28 @@ class Game:
         for cube in self.cubes:
             self.drawCube(cube['pos'], cube['size'], cube['color'])
 
+        for enemy in self.enemies:
+            if enemy['alive']:
+                self.drawEnemy(enemy)
+
         self.drawCrosshair()
         self.drawHealthBar()
+        self.drawDamageFlash()
 
         pygame.display.flip()
 
     def updatePlayer(self, dt):
         if self.isDead:
             return
+
+        if self.damageFlashTime > 0:
+            self.damageFlashTime -= dt
+
+        if not self.canShoot:
+            self.shootTimer += dt
+            if self.shootTimer >= self.shootCooldown:
+                self.canShoot = True
+                self.shootTimer = 0
 
         moveX = 0
         moveZ = 0
@@ -513,6 +684,99 @@ class Game:
         else:
             self.voidDamageTimer = 0
 
+        self.updateEnemies(dt)
+
+    def updateEnemies(self, dt):
+        for enemy in self.enemies:
+            if not enemy['alive']:
+                continue
+
+            ex, ey, ez = enemy['pos']
+
+            toPlayerX = self.playerPos[0] - ex
+            toPlayerY = self.playerPos[1] - ey
+            toPlayerZ = self.playerPos[2] - ez
+
+            distToPlayer = math.sqrt(toPlayerX**2 + toPlayerZ**2)
+
+            if distToPlayer > 0.5:
+                dirX = toPlayerX / distToPlayer
+                dirZ = toPlayerZ / distToPlayer
+
+                if distToPlayer > enemy['attackRange']:
+                    enemy['pos'][0] += dirX * enemy['moveSpeed'] * dt
+                    enemy['pos'][2] += dirZ * enemy['moveSpeed'] * dt
+
+            distToPlayer3D = math.sqrt(toPlayerX**2 + toPlayerY**2 + toPlayerZ**2)
+
+            if distToPlayer3D <= enemy['attackRange']:
+                enemy['attackTimer'] += dt
+                if enemy['attackTimer'] >= enemy['attackCooldown']:
+                    self.health -= enemy['attackDamage']
+                    self.damageFlashTime = self.damageFlashDuration
+                    enemy['attackTimer'] = 0
+                    print(f"ENEMY ATTACKED! Health: {self.health}/{self.maxHealth}")
+
+                    if self.health <= 0:
+                        self.respawn()
+            else:
+                enemy['attackTimer'] = 0
+
+    def shoot(self):
+        if not self.canShoot:
+            return
+
+        self.canShoot = False
+
+        yawRad = math.radians(self.yaw)
+        pitchRad = math.radians(self.pitch)
+
+        dirX = math.sin(yawRad) * math.cos(pitchRad)
+        dirY = -math.sin(pitchRad)
+        dirZ = math.cos(yawRad) * math.cos(pitchRad)
+
+        shootRange = 500
+        closestEnemy = None
+        closestDist = shootRange
+
+        for i, enemy in enumerate(self.enemies):
+            if not enemy['alive']:
+                continue
+
+            ex, ey, ez = enemy['pos']
+            ew, eh, ed = enemy['size']
+
+            toEnemyX = ex - self.playerPos[0]
+            toEnemyY = ey - self.playerPos[1]
+            toEnemyZ = ez - self.playerPos[2]
+
+            dist = math.sqrt(toEnemyX**2 + toEnemyY**2 + toEnemyZ**2)
+
+            if dist > shootRange or dist < 0.5:
+                continue
+
+            toEnemyX /= dist
+            toEnemyY /= dist
+            toEnemyZ /= dist
+
+            dotProduct = dirX * toEnemyX + dirY * toEnemyY + dirZ * toEnemyZ
+
+            angle = math.acos(max(-1, min(1, dotProduct)))
+            angleDegrees = math.degrees(angle)
+
+            hitRadius = max(ew, eh, ed) / dist
+            maxAngle = max(15, math.degrees(hitRadius * 5))
+
+            if angleDegrees <= maxAngle:
+                if dist < closestDist:
+                    closestDist = dist
+                    closestEnemy = enemy
+
+        if closestEnemy:
+            closestEnemy['health'] -= 25
+            if closestEnemy['health'] <= 0:
+                closestEnemy['alive'] = False
+
     def respawn(self):
         self.gameOver = True
         self.inGame = False
@@ -529,6 +793,10 @@ class Game:
         self.inGame = True
         self.yaw = 0
         self.pitch = 0
+
+        self.enemies = []
+        self.generateEnemies()
+
         pygame.mouse.set_visible(False)
         pygame.event.set_grab(True)
 
@@ -604,25 +872,35 @@ class Game:
                     self.pitch -= dy * self.mouseSensitivity
                     self.pitch = max(-89, min(89, self.pitch))
 
+                if event.type == pygame.MOUSEBUTTONDOWN:
+                    if event.button == 1:
+                        self.shoot()
+
     def startGame(self):
         self.inGame = True
         self.initOpenGL()
 
     def run(self):
-        while self.running:
-            dt = self.clock.tick(60) / 1000.0
+        try:
+            while self.running:
+                dt = self.clock.tick(60) / 1000.0
 
-            self.handleEvents()
+                self.handleEvents()
 
-            if self.inGame:
-                self.updatePlayer(dt)
-                self.render3D()
-            elif self.gameOver:
-                self.gameOverRects = self.showGameOverMenu()
-            else:
-                self.menuRects = self.showMenu()
+                if self.inGame:
+                    self.updatePlayer(dt)
+                    self.render3D()
+                elif self.gameOver:
+                    self.gameOverRects = self.showGameOverMenu()
+                else:
+                    self.menuRects = self.showMenu()
 
-        pygame.quit()
+            pygame.quit()
+        except Exception as e:
+            print(f"ERROR: {e}")
+            import traceback
+            traceback.print_exc()
+            pygame.quit()
 
 
 if __name__ == "__main__":
